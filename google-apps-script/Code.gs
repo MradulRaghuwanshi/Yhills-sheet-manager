@@ -106,23 +106,12 @@ function doPost(event) {
 
 function syncRowsToCrm_(rows) {
   const sheet = getSyncSheet_();
-  const header = ensureHeaders_(sheet);
-  const idIndex = crmIdIndex_(header);
-  const lastRow = sheet.getLastRow();
-  const idsByRow = new Map();
-  if (lastRow > 1) sheet.getRange(2, idIndex + 1, lastRow - 1, 1).getValues().forEach((value, i) => idsByRow.set(String(value[0]), i + 2));
+  ensureHeaders_(sheet);
   const output = [];
   rows.forEach(row => {
     const result = writeCrmLead_(row);
     if (!result.ok) throw new Error(result.error || "Unable to write CRM lead to sheet");
     output.push(result);
-    const sheetRow = idsByRow.get(String(result.leadId));
-    if (sheetRow) writeRowAt_(sheet, header, sheetRow, row);
-    else {
-      const target = Math.max(2, sheet.getLastRow() + 1);
-      writeRowAt_(sheet, header, target, row);
-      idsByRow.set(String(result.leadId), target);
-    }
   });
   return { ok: true, synced: output.length };
 }
