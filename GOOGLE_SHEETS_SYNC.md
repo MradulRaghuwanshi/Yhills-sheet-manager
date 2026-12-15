@@ -17,7 +17,7 @@ This is near-real-time, not instantaneous both ways: Apps Script's five-minute t
 2. In repository **Settings → Secrets and variables → Actions → Variables**, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. These public values are embedded into the frontend build; never add a service-role key here.
 3. Run the SQL in `supabase/schema.sql` in the Supabase SQL editor for a new project. For an existing CRM project, run `supabase/migrations/20261216_github_pages_sheet_sync.sql`; also run `supabase/migrations/20261215_enable_crm_realtime.sql` if upload-time/Realtime setup has not already been applied.
 4. In Supabase **Authentication → URL Configuration**, set the Site URL to `https://mradulraghuwanshi.github.io/Yhills-sheet-manager/` and add that same URL to allowed redirect URLs.
-5. Push to `main` or run **Deploy CRM to GitHub Pages** from the repository's **Actions** tab. Wait for the workflow to finish, then open the Pages URL. Create/sign into the Supabase user that should own the leads.
+5. Push to `main` or run **Deploy CRM to GitHub Pages** from the repository's **Actions** tab. Wait for the workflow to finish, then open the Pages URL. Create/sign into the Supabase user that should own the leads. The initial lead import from Google Sheets happens in the next section's **Sync every sheet row now** step.
 
 ## 2. Install the authorized Apps Script
 

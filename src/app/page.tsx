@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ArrowDownUp, ArrowDownToLine, ArrowUpFromLine, Bell, CalendarDays, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Download, Ellipsis, FileSpreadsheet, GraduationCap, LayoutDashboard, List, Mail, MessageCircle, MoreHorizontal, Phone, Plus, Search, Settings, SlidersHorizontal, Sparkles, SquareKanban, Users, X, Trash2, Pencil, Eye, NotebookPen, CheckCircle2 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
-import { demoLeads, emptyLead, LEAD_STATUSES, mapRowToLead, type Interaction, type Lead, type LeadStatus } from "@/lib/crm";
+import { emptyLead, LEAD_STATUSES, mapRowToLead, type Interaction, type Lead, type LeadStatus } from "@/lib/crm";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 
 const statusTone: Record<string, string> = {
@@ -24,8 +24,7 @@ const onlyDigits = (phone: string) => phone.replace(/\D/g, "");
 const today = () => new Date().toISOString().slice(0, 10);
 
 export default function Home() {
-  const [leads, setLeads] = useState<Lead[]>(demoLeads);
-  const [isDemo, setIsDemo] = useState(true);
+  const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [section, setSection] = useState("Dashboard");
   const [search, setSearch] = useState("");
@@ -68,7 +67,6 @@ export default function Home() {
     if (error) announce(`Could not load leads: ${error.message}`);
     else {
       setLeads((data ?? []).map(fromDbLead));
-      setIsDemo(false);
     }
     setLoading(false);
   }, [announce]);
@@ -77,7 +75,7 @@ export default function Home() {
     queueMicrotask(() => {
       try { setCustomStatuses(JSON.parse(localStorage.getItem("yhills-custom-statuses") || "[]")); } catch { setCustomStatuses([]); }
     });
-    if (!supabase) { queueMicrotask(() => setLoading(false)); return; }
+    if (!supabase) { queueMicrotask(() => { setLeads([]); setLoading(false); }); return; }
     let alive = true;
     let changesChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
     const watchWorkspace = (ownerId: string) => {
@@ -91,13 +89,13 @@ export default function Home() {
       const { data: { session } } = await supabase!.auth.getSession();
       if (!alive) return;
       setUser(session?.user ?? null);
-      if (!session) { setIsDemo(false); setLeads([]); setLoading(false); return; }
+      if (!session) { setLeads([]); setLoading(false); return; }
       watchWorkspace(session.user.id);
       await fetchLeads();
     };
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
-      if (session) { watchWorkspace(session.user.id); void fetchLeads(); } else { if (changesChannel) void supabase!.removeChannel(changesChannel); changesChannel = null; setLeads([]); setIsDemo(false); setLoading(false); }
+      if (session) { watchWorkspace(session.user.id); void fetchLeads(); } else { if (changesChannel) void supabase!.removeChannel(changesChannel); changesChannel = null; setLeads([]); setLoading(false); }
     });
     void init();
     return () => { alive = false; subscription.unsubscribe(); if (changesChannel) void supabase!.removeChannel(changesChannel); };
@@ -147,10 +145,7 @@ export default function Home() {
   const statusList = [...LEAD_STATUSES, ...customStatuses];
 
   async function persistLead(lead: Lead) {
-    if (isDemo || !supabase || !user) {
-      setLeads(prev => { const exists = prev.some(l => l.id === lead.id); return exists ? prev.map(l => l.id === lead.id ? lead : l) : [lead, ...prev]; });
-      return true;
-    }
+    if (!supabase || !user) { announce("Connect the CRM to Supabase before saving leads."); return false; }
     const payload = toDbLead(lead, user.id);
     const { error } = await supabase.from("leads").upsert(payload).select().single();
     if (error) { announce(`Save failed: ${error.message}`); return false; }
@@ -159,10 +154,9 @@ export default function Home() {
   }
 
   async function persistInteraction(leadId: string, interaction: Interaction) {
-    if (!isDemo && supabase && user) {
-      const { error } = await supabase.from("interactions").insert({ id: interaction.id, lead_id: leadId, owner_id: user.id, kind: interaction.kind, text: interaction.text, created_at: interaction.createdAt });
-      if (error) { announce(`Could not save interaction: ${error.message}`); return false; }
-    }
+    if (!supabase || !user) { announce("Connect the CRM to Supabase before saving interactions."); return false; }
+    const { error } = await supabase.from("interactions").insert({ id: interaction.id, lead_id: leadId, owner_id: user.id, kind: interaction.kind, text: interaction.text, created_at: interaction.createdAt });
+    if (error) { announce(`Could not save interaction: ${error.message}`); return false; }
     return true;
   }
 
@@ -192,7 +186,7 @@ export default function Home() {
     const updated = { ...activeLead, notes: editingNoteId ? activeLead.notes.map(note => note.id === editingNoteId ? interaction : note) : [interaction, ...activeLead.notes], lastFollowUp: today(), updatedAt: now };
     const ok = await persistLead(updated);
     if (ok) {
-      if (editingNoteId && !isDemo && supabase) {
+      if (editingNoteId && supabase) {
         const { error } = await supabase.from("interactions").update({ text: interaction.text, created_at: interaction.createdAt }).eq("id", editingNoteId);
         if (error) announce(`Note update failed: ${error.message}`);
       } else if (!editingNoteId) await persistInteraction(updated.id, interaction);
@@ -203,19 +197,17 @@ export default function Home() {
   async function deleteLead(id: string) {
     const lead = leads.find(l => l.id === id);
     if (!lead || !window.confirm(`Delete ${lead.name}'s lead? This cannot be undone.`)) return;
-    if (!isDemo && supabase) {
-      const { error } = await supabase.from("leads").delete().eq("id", id);
-      if (error) { announce(`Delete failed: ${error.message}`); return; }
-    }
+    if (!supabase || !user) { announce("Connect the CRM to Supabase before deleting leads."); return; }
+    const { error } = await supabase.from("leads").delete().eq("id", id);
+    if (error) { announce(`Delete failed: ${error.message}`); return; }
     setLeads(prev => prev.filter(l => l.id !== id)); setSelected(prev => prev.filter(s => s !== id)); setModal(null); announce("Lead deleted");
   }
 
   async function bulkDelete() {
     if (!selected.length || !window.confirm(`Delete ${selected.length} selected leads? This cannot be undone.`)) return;
-    if (!isDemo && supabase) {
-      const { error } = await supabase.from("leads").delete().in("id", selected);
-      if (error) { announce(`Bulk delete failed: ${error.message}`); return; }
-    }
+    if (!supabase || !user) { announce("Connect the CRM to Supabase before deleting leads."); return; }
+    const { error } = await supabase.from("leads").delete().in("id", selected);
+    if (error) { announce(`Bulk delete failed: ${error.message}`); return; }
     setLeads(prev => prev.filter(l => !selected.includes(l.id))); setSelected([]); announce("Selected leads deleted");
   }
 
@@ -250,6 +242,7 @@ export default function Home() {
   }
 
   async function commitImport() {
+    if (!supabase || !user) { announce("Connect the CRM to Supabase before importing leads."); return; }
     let imported = 0, duplicates = 0, skipped = 0;
     const uploadedAt = new Date().toISOString();
     const knownPhones = new Set(leads.map(l => onlyDigits(l.phone)).filter(Boolean));
@@ -262,7 +255,7 @@ export default function Home() {
       if (phone) knownPhones.add(phone); if (email) knownEmails.add(email);
       valid.push({ ...row, uploadedAt });
     }
-    if (!isDemo && supabase && user && valid.length) {
+    if (valid.length) {
       const payload = valid.map(l => toDbLead(l, user.id));
       const { data, error } = await supabase.from("leads").insert(payload).select();
       if (error) { announce(`Import failed: ${error.message}`); return; }
@@ -274,7 +267,7 @@ export default function Home() {
       }
       imported = data?.length ?? valid.length;
       setLeads(prev => [...importedRows.map((row, index) => ({ ...fromDbLead(row), notes: valid[index]?.notes ?? [] })), ...prev]);
-    } else { setLeads(prev => [...valid, ...prev]); imported = valid.length; }
+    }
     setImportStats({ imported, duplicates, skipped });
     setLastImportAt(uploadedAt);
     announce(`${imported} imported · ${duplicates} duplicates · ${skipped} skipped`);
@@ -343,14 +336,13 @@ export default function Home() {
         <button className="nav-item" onClick={() => fileRef.current?.click()}><ArrowUpFromLine size={17}/><span>Import Excel</span></button>
         <button className="nav-item" onClick={exportLeads}><ArrowDownToLine size={17}/><span>Export leads</span></button>
         <button className="nav-item" onClick={() => setModal("settings")}><Settings size={17}/><span>Settings</span></button>
-        <div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-spark"><Sparkles size={16}/></div><strong>Your pipeline, at a glance</strong><p>Keep every conversation moving forward.</p><button onClick={() => setSection("Follow-ups")}>View follow-ups <ChevronRight size={14}/></button></div><div className="user-profile"><div className="user-avatar">{user?.email?.[0]?.toUpperCase() || "Y"}</div><div className="user-info"><b>{user?.email || "YHills Admin"}</b><small>{isDemo ? "Preview workspace" : "Administrator"}</small></div><button className="icon-btn" aria-label="Profile options" onClick={() => user ? void supabase?.auth.signOut() : setModal("auth")}><Ellipsis size={18}/></button></div></div>
+        <div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-spark"><Sparkles size={16}/></div><strong>Your pipeline, at a glance</strong><p>Keep every conversation moving forward.</p><button onClick={() => setSection("Follow-ups")}>View follow-ups <ChevronRight size={14}/></button></div><div className="user-profile"><div className="user-avatar">{user?.email?.[0]?.toUpperCase() || "Y"}</div><div className="user-info"><b>{user?.email || "YHills Admin"}</b><small>{isSupabaseConfigured ? "Administrator" : "Setup required"}</small></div><button className="icon-btn" aria-label="Profile options" onClick={() => user ? void supabase?.auth.signOut() : setModal("auth")}><Ellipsis size={18}/></button></div></div>
       </aside>
 
       <main className="main-area">
         <header className="topbar"><div className="topbar-left"><button className="mobile-menu icon-btn" onClick={() => setMobileNav(true)} aria-label="Open navigation"><List size={20}/></button><div className="breadcrumb">Workspace <ChevronRight size={13}/> <b>{title}</b></div></div><div className="topbar-right"><div className="top-search"><Search size={16}/><input placeholder="Search anything..." value={search} onChange={e => setSearch(e.target.value)}/><kbd>⌘ K</kbd></div><button className="icon-btn top-icon" title="Help"><CircleHelp size={18}/></button><button className="icon-btn top-icon notification" title="Notifications"><Bell size={18}/><i/></button><div className="top-avatar">{user?.email?.[0]?.toUpperCase() || "Y"}</div></div></header>
 
         <div className="page-content">
-          {isDemo && <div className="demo-banner"><Sparkles size={15}/><span><b>Preview mode</b> — sample leads are shown. Connect Supabase to enable secure, persistent CRM data.</span><button onClick={() => setModal("auth")}>Connect account <ChevronRight size={14}/></button></div>}
           {section === "Dashboard" && <>
             <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> MONDAY, DECEMBER 15, 2026</div><h1>Good morning, {user?.email?.split("@")[0] || "team"} <span>✦</span></h1><p>Here&apos;s what&apos;s happening with your student pipeline today.</p></div><div className="welcome-actions"><button className="button secondary" onClick={exportLeads}><Download size={16}/> Export</button><button className="button primary" onClick={openAdd}><Plus size={17}/> Add new lead</button></div></div>
             <section className="stats-grid">
@@ -402,7 +394,8 @@ export default function Home() {
 
       {modal === "auth" && <Modal title={authMode === "signin" ? "Sign in to YHills CRM" : "Create your YHills account"} subtitle="Connect your secure Supabase workspace to persist leads." onClose={() => setModal(null)}><form className="note-form" onSubmit={submitAuth}><label>Email address</label><input type="email" required value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="you@yhills.com"/><label>Password</label><input type="password" required minLength={8} value={authPassword} onChange={e => setAuthPassword(e.target.value)} placeholder="At least 8 characters"/><div className="auth-hint">Secure authentication is handled by Supabase.</div><div className="form-actions"><button type="button" className="text-button" onClick={() => setAuthMode(authMode === "signin" ? "signup" : "signin")}>{authMode === "signin" ? "Create account" : "Already registered? Sign in"}</button><button className="button primary">{authMode === "signin" ? "Sign in" : "Create account"}</button></div></form></Modal>}
 
-      {isSupabaseConfigured && !user && !isDemo && !modal && <div className="auth-gate"><div className="auth-gate-card"><div className="brand-mark"><span>Y</span></div><h2>Your student pipeline, in one place.</h2><p>Sign in to view and manage your YHills leads.</p><button className="button primary" onClick={() => setModal("auth")}>Sign in to workspace</button></div></div>}
+      {!isSupabaseConfigured && <div className="auth-gate"><div className="auth-gate-card"><div className="brand-mark"><span>Y</span></div><h2>Connect your real CRM data</h2><p>This site is not connected to Supabase yet, so student records from Google Sheets cannot load. Add the Supabase project URL and public anon key to the repository Actions variables, redeploy, then configure the Sheet sync.</p><a className="button primary" href="https://github.com/MradulRaghuwanshi/Yhills-sheet-manager/blob/main/GOOGLE_SHEETS_SYNC.md" target="_blank" rel="noreferrer">Open setup guide</a></div></div>}
+      {isSupabaseConfigured && !user && !modal && <div className="auth-gate"><div className="auth-gate-card"><div className="brand-mark"><span>Y</span></div><h2>Your student pipeline, in one place.</h2><p>Sign in to view and manage your YHills leads.</p><button className="button primary" onClick={() => setModal("auth")}>Sign in to workspace</button></div></div>}
     </div>
   );
 
