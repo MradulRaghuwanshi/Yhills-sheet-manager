@@ -5,7 +5,6 @@ import { Activity, ArrowDownUp, ArrowDownToLine, ArrowUpFromLine, Bell, Calendar
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 import { demoLeads, emptyLead, LEAD_STATUSES, mapRowToLead, type Interaction, type Lead, type LeadStatus } from "@/lib/crm";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
-import { removeLeadFromSheet, syncLeadToSheet } from "@/lib/sheets-sync";
 
 const statusTone: Record<string, string> = {
   "New Lead": "new", Interested: "interested", "Not Interested": "quiet", "Not Picked Up": "amber",
@@ -156,10 +155,6 @@ export default function Home() {
     const { error } = await supabase.from("leads").upsert(payload).select().single();
     if (error) { announce(`Save failed: ${error.message}`); return false; }
     setLeads(prev => { const exists = prev.some(l => l.id === lead.id); return exists ? prev.map(l => l.id === lead.id ? lead : l) : [lead, ...prev]; });
-    if (process.env.NEXT_PUBLIC_GOOGLE_SHEETS_SYNC_ENABLED === "true") {
-      const result = await syncLeadToSheet(lead.id);
-      if (!result.ok) announce(`Saved in CRM, but Google Sheets sync failed: ${result.message}`);
-    }
     return true;
   }
 
@@ -171,19 +166,13 @@ export default function Home() {
     return true;
   }
 
-  async function refreshLeadSheet(leadId: string) {
-    if (isDemo || process.env.NEXT_PUBLIC_GOOGLE_SHEETS_SYNC_ENABLED !== "true") return;
-    const result = await syncLeadToSheet(leadId);
-    if (!result.ok) announce(`Saved in CRM, but Google Sheets sync failed: ${result.message}`);
-  }
-
   function updateStatus(id: string, status: LeadStatus) {
     const lead = leads.find(l => l.id === id);
     if (!lead) return;
     const now = new Date().toISOString();
     const interaction: Interaction = { id: crypto.randomUUID(), createdAt: now, kind: "status", text: `Status changed to ${status}` };
     const updated = { ...lead, status, updatedAt: now, notes: [interaction, ...lead.notes] };
-    void (async () => { const ok = await persistLead(updated); if (ok) { await persistInteraction(id, interaction); await refreshLeadSheet(id); announce("Lead status updated"); } })();
+    void (async () => { const ok = await persistLead(updated); if (ok) { await persistInteraction(id, interaction); announce("Lead status updated"); } })();
   }
 
   async function saveLead(e: React.FormEvent) {
@@ -207,7 +196,6 @@ export default function Home() {
         const { error } = await supabase.from("interactions").update({ text: interaction.text, created_at: interaction.createdAt }).eq("id", editingNoteId);
         if (error) announce(`Note update failed: ${error.message}`);
       } else if (!editingNoteId) await persistInteraction(updated.id, interaction);
-      await refreshLeadSheet(updated.id);
       setActiveLead(updated); setNoteText(""); setEditingNoteId(null); setModal(null); announce(editingNoteId ? "Note updated" : "Note added to interaction history");
     }
   }
@@ -216,10 +204,6 @@ export default function Home() {
     const lead = leads.find(l => l.id === id);
     if (!lead || !window.confirm(`Delete ${lead.name}'s lead? This cannot be undone.`)) return;
     if (!isDemo && supabase) {
-      if (process.env.NEXT_PUBLIC_GOOGLE_SHEETS_SYNC_ENABLED === "true") {
-        const syncResult = await removeLeadFromSheet(id);
-        if (!syncResult.ok) { announce(`Could not delete the Google Sheets row: ${syncResult.message}`); return; }
-      }
       const { error } = await supabase.from("leads").delete().eq("id", id);
       if (error) { announce(`Delete failed: ${error.message}`); return; }
     }
@@ -229,10 +213,6 @@ export default function Home() {
   async function bulkDelete() {
     if (!selected.length || !window.confirm(`Delete ${selected.length} selected leads? This cannot be undone.`)) return;
     if (!isDemo && supabase) {
-      if (process.env.NEXT_PUBLIC_GOOGLE_SHEETS_SYNC_ENABLED === "true") {
-        const syncResult = await removeLeadFromSheet(selected);
-        if (!syncResult.ok) { announce(`Could not delete Google Sheets rows: ${syncResult.message}`); return; }
-      }
       const { error } = await supabase.from("leads").delete().in("id", selected);
       if (error) { announce(`Bulk delete failed: ${error.message}`); return; }
     }
@@ -294,10 +274,6 @@ export default function Home() {
       }
       imported = data?.length ?? valid.length;
       setLeads(prev => [...importedRows.map((row, index) => ({ ...fromDbLead(row), notes: valid[index]?.notes ?? [] })), ...prev]);
-      if (process.env.NEXT_PUBLIC_GOOGLE_SHEETS_SYNC_ENABLED === "true") {
-        const syncResult = await syncLeadToSheet(importedRows.map(row => String(row.id)));
-        if (!syncResult.ok) announce(`Imported into CRM, but Google Sheets sync failed: ${syncResult.message}`);
-      }
     } else { setLeads(prev => [...valid, ...prev]); imported = valid.length; }
     setImportStats({ imported, duplicates, skipped });
     setLastImportAt(uploadedAt);

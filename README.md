@@ -2,9 +2,11 @@
 
 Responsive lead-management workspace for importing student records, managing pipeline statuses, recording conversations and scheduling follow-ups.
 
-## Deploy from GitHub
+## Deploy on GitHub Pages
 
-The repository can be connected to Vercel for hosting: import `MradulRaghuwanshi/Yhills-sheet-manager` in Vercel, select the `main` branch, and deploy as a Next.js app. Add the Supabase and Google Sheets environment variables from `.env.example` in Vercel Project Settings before redeploying. Never commit `.env.local`, a Supabase service-role key, or the Google sync secret. After deployment, follow [GOOGLE_SHEETS_SYNC.md](GOOGLE_SHEETS_SYNC.md) and enter the final public HTTPS URL in Apps Script setup.
+This repository is configured for static GitHub Pages hosting. In GitHub, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. Add the repository Actions variables `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (the Supabase publishable/anon key is intended for browser use), then push to `main` or run **Deploy CRM to GitHub Pages** from **Actions**. The first successful workflow publishes the site at `https://mradulraghuwanshi.github.io/Yhills-sheet-manager/`.
+
+GitHub Pages does not run Next.js API routes or server code. This app exports static files; its browser connects directly to Supabase under owner-scoped RLS. Google Sheets sync uses the bound Apps Script to connect to Supabase, described in [GOOGLE_SHEETS_SYNC.md](GOOGLE_SHEETS_SYNC.md). Never add a Supabase service-role key to GitHub Actions variables, the CRM, or Sheet cells; it belongs only in Apps Script Script Properties.
 
 ## Run locally
 
@@ -17,13 +19,13 @@ Install dependencies with `npm install`, copy `.env.example` to `.env.local`, co
 3. Run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor.
 4. Restart the Next.js development server. Create an account or sign in from the workspace prompt.
 
-If you already applied the earlier CRM schema, run [`supabase/migrations/20261215_enable_crm_realtime.sql`](supabase/migrations/20261215_enable_crm_realtime.sql) in the SQL editor to add the upload timestamp column and enable live updates.
+If you already applied the earlier CRM schema, run [`supabase/migrations/20261215_enable_crm_realtime.sql`](supabase/migrations/20261215_enable_crm_realtime.sql) and [`supabase/migrations/20261216_github_pages_sheet_sync.sql`](supabase/migrations/20261216_github_pages_sheet_sync.sql) in the SQL editor. Add the GitHub Pages URL in Supabase **Authentication → URL Configuration** as the Site URL and an allowed redirect URL.
 
 RLS policies scope lead and interaction rows to the authenticated owner. Keep service-role keys out of browser configuration. `schema.sql` includes indexes and deduplication constraints for owner-scoped email and phone values.
 
 ## Google Sheets two-way sync
 
-The Apps Script integration and hosted-server setup are documented in [GOOGLE_SHEETS_SYNC.md](GOOGLE_SHEETS_SYNC.md). The Google Sheet link requires your Google login, so the script must be installed by an authorized sheet editor. Localhost is not reachable by Google Apps Script; use the hosted HTTPS CRM URL.
+Follow the Apps Script setup in [GOOGLE_SHEETS_SYNC.md](GOOGLE_SHEETS_SYNC.md). Sheet edits appear in the CRM immediately; CRM edits are mirrored to the Sheet on the Apps Script five-minute timer. Supabase Realtime refreshes open CRM sessions when a Sheet update reaches the database.
 
 ## CRM features
 
@@ -40,4 +42,4 @@ Common headings are recognized (including Name, Email, Contact Number, College N
 
 ## Build
 
-Use `npm run build` for a production build and `npm start` to serve it. Excel data should be reviewed before import. Authentication email confirmation settings are controlled in Supabase.
+Use `npm run build` to generate the static site in `out/`; use `npm run dev` for local development. Excel data should be reviewed before import. Authentication email confirmation settings are controlled in Supabase.

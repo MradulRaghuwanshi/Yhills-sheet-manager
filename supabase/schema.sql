@@ -22,6 +22,23 @@ create table if not exists public.leads (
   extra jsonb not null default '{}'::jsonb
 );
 alter table public.leads add column if not exists uploaded_at timestamptz;
+create table if not exists public.crm_sync_deletions (
+  id bigint generated always as identity primary key,
+  owner_id uuid not null,
+  lead_id uuid not null,
+  deleted_at timestamptz not null default now()
+);
+alter table public.crm_sync_deletions enable row level security;
+create or replace function public.track_crm_lead_deletion() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.crm_sync_deletions (owner_id, lead_id) values (old.owner_id, old.id);
+  return old;
+end;
+$$;
+drop trigger if exists leads_track_crm_deletion on public.leads;
+create trigger leads_track_crm_deletion after delete on public.leads
+for each row execute function public.track_crm_lead_deletion();
 create unique index if not exists leads_owner_email_unique on public.leads(owner_id, lower(email)) where email <> '';
 create unique index if not exists leads_owner_phone_unique on public.leads(owner_id, (regexp_replace(phone, '\D', '', 'g'))) where phone <> '';
 create index if not exists leads_owner_status_idx on public.leads(owner_id, status);
