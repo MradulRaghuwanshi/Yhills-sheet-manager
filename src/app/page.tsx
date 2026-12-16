@@ -134,7 +134,7 @@ export default function Home() {
       if (sort === "Oldest Leads") return a.createdAt.localeCompare(b.createdAt);
       if (sort === "Recently Contacted") return b.updatedAt.localeCompare(a.updatedAt);
       if (sort === "Upcoming Follow-ups") return (a.nextFollowUp || "9999").localeCompare(b.nextFollowUp || "9999");
-      return b.createdAt.localeCompare(a.createdAt);
+      return (b.uploadedAt || b.createdAt).localeCompare(a.uploadedAt || a.createdAt);
     });
     return result;
   }, [leads, section, filterStatus, filterCollege, filterCourse, filterYear, filterDegree, filterFollowUp, search, sort]);
