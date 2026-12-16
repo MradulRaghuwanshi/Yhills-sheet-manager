@@ -244,7 +244,7 @@ export default function Home() {
 
   async function commitImport() {
     if (!supabase) { announce("The CRM database is not configured. Contact your administrator."); return; }
-    if (!user) { announce("Connect the CRM to Supabase before importing leads."); return; }
+    if (!user) { announce("Sign in to your CRM account before importing leads."); setModal("auth"); return; }
     let imported = 0, duplicates = 0, skipped = 0;
     let failed = 0, notesFailed = 0;
     const uploadedAt = new Date().toISOString();
@@ -359,7 +359,7 @@ export default function Home() {
         <div className="nav-label">WORKSPACE</div>
         <nav className="nav-list">{navItems.map(item => <button key={item.name} className={`nav-item ${section === item.key ? "active" : ""}`} onClick={() => { setSection(item.key); setMobileNav(false); }}><item.icon size={17}/><span>{item.name}</span>{item.name === "Follow-ups" && stats.today > 0 && <em>{stats.today}</em>}</button>)}</nav>
         <div className="nav-label tools-label">TOOLS</div>
-        <button className="nav-item" onClick={() => { if (!supabase) announce("The CRM database is not configured. Contact your administrator."); else if (!user) { announce("Connect the CRM to Supabase before importing leads."); return; } else fileRef.current?.click(); }}><ArrowUpFromLine size={17}/><span>Import Excel</span></button>
+        <button className="nav-item" onClick={() => { if (!supabase) announce("The CRM database is not configured. Contact your administrator."); else if (!user) { announce("Sign in to your CRM account to import your spreadsheet."); setModal("auth"); } else fileRef.current?.click(); }}><ArrowUpFromLine size={17}/><span>Import Excel</span></button>
         <button className="nav-item" onClick={exportLeads}><ArrowDownToLine size={17}/><span>Export leads</span></button>
         <button className="nav-item" onClick={() => setModal("settings")}><Settings size={17}/><span>Settings</span></button>
         <div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-spark"><Sparkles size={16}/></div><strong>Your pipeline, at a glance</strong><p>Keep every conversation moving forward.</p><button onClick={() => setSection("Follow-ups")}>View follow-ups <ChevronRight size={14}/></button></div><div className="user-profile"><div className="user-avatar">{user?.email?.[0]?.toUpperCase() || "Y"}</div><div className="user-info"><b>{user?.email || "YHills Admin"}</b><small>{isSupabaseConfigured ? "Administrator" : "Setup required"}</small></div><button className="icon-btn" aria-label="Profile options" onClick={() => user ? void supabase?.auth.signOut() : setModal("auth")}><Ellipsis size={18}/></button></div></div>
