@@ -56,6 +56,8 @@ create index if not exists interactions_lead_date_idx on public.interactions(lea
 
 alter table public.leads enable row level security;
 alter table public.interactions enable row level security;
+drop policy if exists "Owners manage leads" on public.leads;
+drop policy if exists "Owners manage interactions" on public.interactions;
 create policy "Owners manage leads" on public.leads for all to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
 create policy "Owners manage interactions" on public.interactions for all to authenticated using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
 
