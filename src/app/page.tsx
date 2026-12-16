@@ -52,7 +52,8 @@ export default function Home() {
   const [importSourceRows, setImportSourceRows] = useState<Record<string, unknown>[]>([]);
   const [importHeaders, setImportHeaders] = useState<string[]>([]);
   const [importMapping, setImportMapping] = useState<Record<string, string>>({});
-  const [importStats, setImportStats] = useState<{ imported: number; duplicates: number; skipped: number } | null>(null);
+  const [importStats, setImportStats] = useState<{ imported: number; duplicates: number; skipped: number; failed: number; notesFailed: number } | null>(null);
+  const [importProgress, setImportProgress] = useState<{ completed: number; total: number } | null>(null);
   const [lastImportAt, setLastImportAt] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
@@ -244,6 +245,7 @@ export default function Home() {
   async function commitImport() {
     if (!supabase || !user) { announce("Connect the CRM to Supabase before importing leads."); return; }
     let imported = 0, duplicates = 0, skipped = 0;
+    let failed = 0, notesFailed = 0;
     const uploadedAt = new Date().toISOString();
     const knownPhones = new Set(leads.map(l => onlyDigits(l.phone)).filter(Boolean));
     const knownEmails = new Set(leads.map(l => l.email.toLowerCase()).filter(Boolean));
@@ -255,22 +257,45 @@ export default function Home() {
       if (phone) knownPhones.add(phone); if (email) knownEmails.add(email);
       valid.push({ ...row, uploadedAt });
     }
-    if (valid.length) {
-      const payload = valid.map(l => toDbLead(l, user.id));
-      const { data, error } = await supabase.from("leads").insert(payload).select();
-      if (error) { announce(`Import failed: ${error.message}`); return; }
-      const importedRows = data ?? [];
-      const interactions = valid.flatMap((lead, index) => lead.notes.map(note => ({ id: note.id, owner_id: user.id, lead_id: String(importedRows[index]?.id ?? lead.id), kind: note.kind, text: note.text, created_at: note.createdAt })));
-      if (interactions.length) {
-        const { error: noteError } = await supabase.from("interactions").insert(interactions);
-        if (noteError) announce(`Leads imported, but some imported notes could not be saved: ${noteError.message}`);
+    const batchSize = 100;
+    const importedRows: Record<string, unknown>[] = [];
+    const importedLeads: Lead[] = [];
+    setImportProgress({ completed: 0, total: valid.length });
+    try {
+      for (let offset = 0; offset < valid.length; offset += batchSize) {
+        const batch = valid.slice(offset, offset + batchSize);
+        const { data, error } = await supabase.from("leads").insert(batch.map(l => toDbLead(l, user.id))).select();
+        if (error) {
+          failed = valid.length - imported;
+          announce(imported ? `Imported ${imported} leads; the remaining ${failed} could not be saved: ${error.message}` : `Import failed: ${error.message}`);
+          break;
+        }
+        const rows = data ?? [];
+        importedRows.push(...rows);
+        const leadsById = new Map(batch.map(lead => [lead.id, lead]));
+        importedLeads.push(...rows.map(row => {
+          const lead = leadsById.get(String(row.id));
+          return { ...fromDbLead(row), notes: lead?.notes ?? [] };
+        }));
+        imported += rows.length;
+        setImportProgress({ completed: imported, total: valid.length });
       }
-      imported = data?.length ?? valid.length;
-      setLeads(prev => [...importedRows.map((row, index) => ({ ...fromDbLead(row), notes: valid[index]?.notes ?? [] })), ...prev]);
+
+      const interactions = importedLeads.flatMap(lead => lead.notes.map(note => ({ id: note.id, owner_id: user.id, lead_id: lead.id, kind: note.kind, text: note.text, created_at: note.createdAt })));
+      for (let offset = 0; offset < interactions.length; offset += batchSize) {
+        const { error } = await supabase.from("interactions").insert(interactions.slice(offset, offset + batchSize));
+        if (error) notesFailed += Math.min(batchSize, interactions.length - offset);
+      }
+      if (importedRows.length) setLeads(prev => [...importedLeads, ...prev]);
+    } catch (error) {
+      failed = valid.length - imported;
+      announce(`Imported ${imported} leads before an unexpected error${error instanceof Error ? `: ${error.message}` : "."}`);
+    } finally {
+      setImportProgress(null);
     }
-    setImportStats({ imported, duplicates, skipped });
+    setImportStats({ imported, duplicates, skipped, failed, notesFailed });
     setLastImportAt(uploadedAt);
-    announce(`${imported} imported · ${duplicates} duplicates · ${skipped} skipped`);
+    if (!failed && !notesFailed) announce(`${imported} imported · ${duplicates} duplicates · ${skipped} skipped`);
   }
 
   function applyImportMapping(field: string, header: string) {
@@ -383,11 +408,11 @@ export default function Home() {
 
       {modal === "detail" && activeLead && <Modal title={activeLead.name} subtitle={`${activeLead.college || "College not added"} · ${activeLead.degree || "Degree not added"}`} onClose={() => setModal(null)} wide><div className="detail-top"><StatusBadge status={activeLead.status}/><span className="detail-date">{activeLead.uploadedAt ? "Uploaded" : "Added"} {displayDateTime(activeLead.uploadedAt || activeLead.createdAt)}</span><button className="button secondary small-button" onClick={() => openEdit(activeLead)}><Pencil size={14}/> Edit</button></div><div className="detail-grid"><DetailItem label="Email" value={activeLead.email} icon={<Mail size={15}/>}/><DetailItem label="Mobile" value={activeLead.phone} icon={<Phone size={15}/>}/><DetailItem label="Academic year" value={activeLead.academicYear} icon={<GraduationCap size={15}/>}/><DetailItem label="Interested course" value={activeLead.course} icon={<Sparkles size={15}/>}/><DetailItem label="Starting batch" value={activeLead.startingBatch} icon={<CalendarDays size={15}/>}/><DetailItem label="Next follow-up" value={shortDate(activeLead.nextFollowUp)} icon={<Clock3 size={15}/>}/></div><div className="detail-actions"><CommunicationActions lead={activeLead} announce={announce}/><button className="button secondary small-button" onClick={() => openNote(activeLead)}><NotebookPen size={14}/> Add note</button></div><div className="history-heading"><h3>Interaction history</h3><span>{activeLead.notes.length} activities</span></div><div className="history-list">{activeLead.notes.length ? activeLead.notes.map(note => <div className="history-entry" key={note.id}><div className={`history-icon ${note.kind}`}><Activity size={14}/></div><div className="history-copy"><p>{note.text}</p><time>{new Date(note.createdAt).toLocaleString()}</time></div>{note.kind === "note" && <button className="icon-btn history-edit" title="Edit note" onClick={() => openEditNote(activeLead,note)}><Pencil size={13}/></button>}</div>) : <div className="empty-history">No interactions yet. Add a note after your first conversation.</div>}</div>{Object.keys(activeLead.extra).length > 0 && <><div className="history-heading"><h3>Imported information</h3><span>Original spreadsheet fields</span></div><div className="extra-grid">{Object.entries(activeLead.extra).map(([k,v]) => <DetailItem key={k} label={k} value={String(v ?? "—")}/>)}</div></>}<div className="detail-footer"><button className="danger-text" onClick={() => void deleteLead(activeLead.id)}><Trash2 size={15}/> Delete lead</button><button className="button primary small-button" onClick={() => setModal(null)}>Done</button></div></Modal>}
 
-      {modal === "import" && <Modal title="Import student leads" subtitle="Preview your spreadsheet before adding records." onClose={() => {setModal(null);setImportStats(null);}} wide>
-        <div className="import-summary"><div><FileSpreadsheet size={18}/><b>{importRows.length} rows detected</b><span>Columns mapped automatically · unmatched fields preserved</span></div>{importStats && <div className="import-results"><b>{importStats.imported} imported</b><span>{importStats.duplicates} duplicates</span><span>{importStats.skipped} skipped</span><small className="import-time">Imported {displayDateTime(lastImportAt)}</small></div>}</div>
+      {modal === "import" && <Modal title="Import student leads" subtitle="Preview your spreadsheet before adding records." onClose={() => {if (!importProgress) {setModal(null);setImportStats(null);}}} wide>
+        <div className="import-summary"><div><FileSpreadsheet size={18}/><b>{importRows.length} rows detected</b><span>All rows from the first sheet will be imported · unmatched fields preserved</span></div>{importStats && <div className="import-results"><b>{importStats.imported} imported</b><span>{importStats.duplicates} duplicates</span><span>{importStats.skipped} skipped</span>{importStats.failed > 0 && <span>{importStats.failed} failed</span>}{importStats.notesFailed > 0 && <span>{importStats.notesFailed} notes not saved</span>}<small className="import-time">Imported {displayDateTime(lastImportAt)}</small></div>}</div>
         <details className="mapping-details"><summary>Adjust column mapping <ChevronDown size={14}/></summary><p>Choose spreadsheet headings if a field was not recognized correctly. Blank mappings keep automatic detection.</p><div className="mapping-grid">{[["name","Student name"],["email","Email"],["phone","Mobile number"],["college","College"],["academicYear","Academic year"],["degree","Degree / branch"],["course","Interested course"],["startingBatch","Starting batch"],["status","Lead status"],["lastFollowUp","Last follow-up"],["nextFollowUp","Next follow-up"],["notes","Follow-up notes"]].map(([field,label])=><label key={field}>{label}<select value={importMapping[field]||""} onChange={e=>applyImportMapping(field,e.target.value)}><option value="">Automatic</option>{importHeaders.map(header=><option key={header} value={header}>{header}</option>)}</select></label>)}</div></details>
         <div className="import-table-wrap"><table className="import-table"><thead><tr><th>Name</th><th>College</th><th>Course</th><th>Phone</th><th>Email</th><th>Status</th></tr></thead><tbody>{importRows.slice(0, 8).map((l,i) => <tr key={i}><td>{l.name || <span className="muted">Missing</span>}</td><td>{l.college || "—"}</td><td>{l.course || "—"}</td><td>{l.phone || "—"}</td><td>{l.email || "—"}</td><td>{l.status}</td></tr>)}</tbody></table>{importRows.length > 8 && <div className="table-more">and {importRows.length - 8} more rows</div>}</div>
-        <div className="import-footnote">Rows without a student name are skipped. Existing phone numbers and emails are treated as duplicates.</div><div className="form-actions"><button className="button secondary" onClick={() => setModal(null)}>Cancel</button>{!importStats && <button className="button primary" onClick={() => void commitImport()}><ArrowUpFromLine size={16}/> Import {importRows.length} records</button>}{importStats && <button className="button primary" onClick={() => {setModal(null);setImportStats(null);setSection("All Leads");}}>Done</button>}</div>
+        <div className="import-footnote">Rows without a student name are skipped. Existing phone numbers and emails are treated as duplicates. Large sheets are uploaded automatically in small batches.</div>{importProgress && <div className="import-footnote" role="status">Uploading {importProgress.completed.toLocaleString()} of {importProgress.total.toLocaleString()} leads… Keep this window open until the upload finishes.</div>}<div className="form-actions"><button className="button secondary" disabled={Boolean(importProgress)} onClick={() => setModal(null)}>Cancel</button>{!importStats && <button className="button primary" disabled={Boolean(importProgress)} onClick={() => void commitImport()}><ArrowUpFromLine size={16}/>{importProgress ? ` Importing ${importProgress.completed} of ${importProgress.total}…` : ` Import all ${importRows.length} records`}</button>}{importStats && <button className="button primary" onClick={() => {setModal(null);setImportStats(null);setSection("All Leads");}}>Done</button>}</div>
       </Modal>}
 
       {modal === "settings" && <Modal title="Workspace settings" subtitle="Manage your YHills lead pipeline." onClose={() => setModal(null)}><form className="note-form" onSubmit={e=>{e.preventDefault();const status=customStatusInput.trim();if(!status)return;if(statusList.some(item=>item.toLowerCase()===status.toLowerCase())){announce("That status already exists");return;}const next=[...customStatuses,status];setCustomStatuses(next);localStorage.setItem("yhills-custom-statuses",JSON.stringify(next));setCustomStatusInput("");announce("Custom status added");}}><label>Custom lead statuses</label><div className="custom-status-list">{customStatuses.length?customStatuses.map(status=><span key={status}>{status}<button type="button" aria-label={`Remove ${status}`} onClick={()=>{const next=customStatuses.filter(item=>item!==status);setCustomStatuses(next);localStorage.setItem("yhills-custom-statuses",JSON.stringify(next));}}>×</button></span>):<small>No custom statuses yet.</small>}</div><input value={customStatusInput} onChange={e=>setCustomStatusInput(e.target.value)} placeholder="e.g. Scholarship Review"/><div className="form-actions"><button className="button primary"><Plus size={15}/> Add status</button></div><div className="auth-hint">Custom statuses are available in lead cards and bulk updates. Changes to leads continue to save to your selected workspace.</div></form></Modal>}
