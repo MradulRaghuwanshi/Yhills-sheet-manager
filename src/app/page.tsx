@@ -57,7 +57,6 @@ export default function Home() {
   const [lastImportAt, setLastImportAt] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const announce = useCallback((message: string) => { setNotice(message); window.setTimeout(() => setNotice(""), 3200); }, []);
@@ -212,6 +211,25 @@ export default function Home() {
     setLeads(prev => prev.filter(l => !selected.includes(l.id))); setSelected([]); announce("Selected leads deleted");
   }
 
+  async function deleteAllLeads() {
+    if (!leads.length || !window.confirm(`Delete all ${leads.length} leads from this workspace? This cannot be undone.`)) return;
+    if (!supabase || !user) { announce("Connect the CRM to Supabase before deleting leads."); return; }
+    const { error } = await supabase.from("leads").delete().eq("owner_id", user.id);
+    if (error) { announce(`Could not delete all leads: ${error.message}`); return; }
+    setLeads([]); setSelected([]); setActiveLead(null); setModal(null); announce("All leads deleted");
+  }
+
+  async function downloadSampleSheet() {
+    const XLSX = await import("xlsx");
+    const headers = ["Time & Date", "Name", "Email", "Contact Number", "College Name", "Class", "Year", "Degree / Branch", "Course", "Starting Batch", "Company Collaboration", "Status", "Follow-up Notes", "Last Follow-up Date", "Next Follow-up Date", "CRM Lead ID", "Uploaded At"];
+    const sheet = XLSX.utils.aoa_to_sheet([headers]);
+    sheet["!cols"] = headers.map(header => ({ wch: Math.max(16, header.length + 3) }));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, "YHills Leads");
+    XLSX.writeFile(workbook, "yhills-sample-leads.xlsx");
+    announce("Sample sheet downloaded");
+  }
+
   async function bulkStatus(status: string) {
     const targets = leads.filter(l => selected.includes(l.id));
     for (const lead of targets) await updateStatus(lead.id, status);
@@ -272,7 +290,6 @@ export default function Home() {
           break;
         }
         const rows = data ?? [];
-        importedRows.push(...rows);
         const leadsById = new Map(batch.map(lead => [lead.id, lead]));
         importedLeads.push(...rows.map(row => {
           const lead = leadsById.get(String(row.id));
@@ -335,9 +352,11 @@ export default function Home() {
   async function submitAuth(e: React.FormEvent) {
     e.preventDefault();
     if (!supabase) return;
-    const result = authMode === "signup" ? await supabase.auth.signUp({ email: authEmail, password: authPassword }) : await supabase.auth.signInWithPassword({ email: authEmail, password: authPassword });
-    if (result.error) announce(result.error.message);
-    else { setModal(null); announce(authMode === "signup" ? "Account created. Check your email to confirm." : "Signed in"); }
+    const identifier = authEmail.trim();
+    const email = identifier.includes("@") ? identifier : `${identifier.toLowerCase().replace(/[^a-z0-9_.-]/g, "-")}@yhills.local`;
+    const { error } = await supabase.auth.signInWithPassword({ email, password: authPassword });
+    if (error) announce(error.message === "Invalid login credentials" ? "Username or password is incorrect." : error.message);
+    else { setAuthPassword(""); setModal(null); announce("Signed in"); }
   }
 
   const chartData = useMemo(() => [
@@ -361,6 +380,8 @@ export default function Home() {
         <div className="nav-label tools-label">TOOLS</div>
         <button className="nav-item" onClick={() => { if (!supabase) announce("The CRM database is not configured. Contact your administrator."); else if (!user) { announce("Sign in to your CRM account to import your spreadsheet."); setModal("auth"); } else fileRef.current?.click(); }}><ArrowUpFromLine size={17}/><span>Import Excel</span></button>
         <button className="nav-item" onClick={exportLeads}><ArrowDownToLine size={17}/><span>Export leads</span></button>
+        <button className="nav-item" onClick={() => void downloadSampleSheet()}><FileSpreadsheet size={17}/><span>Download sample sheet</span></button>
+        <button className="nav-item danger-text" onClick={() => void deleteAllLeads()}><Trash2 size={17}/><span>Delete all leads</span></button>
         <button className="nav-item" onClick={() => setModal("settings")}><Settings size={17}/><span>Settings</span></button>
         <div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-spark"><Sparkles size={16}/></div><strong>Your pipeline, at a glance</strong><p>Keep every conversation moving forward.</p><button onClick={() => setSection("Follow-ups")}>View follow-ups <ChevronRight size={14}/></button></div><div className="user-profile"><div className="user-avatar">{user?.email?.[0]?.toUpperCase() || "Y"}</div><div className="user-info"><b>{user?.email || "YHills Admin"}</b><small>{isSupabaseConfigured ? "Administrator" : "Setup required"}</small></div><button className="icon-btn" aria-label="Profile options" onClick={() => user ? void supabase?.auth.signOut() : setModal("auth")}><Ellipsis size={18}/></button></div></div>
       </aside>
@@ -410,6 +431,7 @@ export default function Home() {
       {modal === "detail" && activeLead && <Modal title={activeLead.name} subtitle={`${activeLead.college || "College not added"} · ${activeLead.degree || "Degree not added"}`} onClose={() => setModal(null)} wide><div className="detail-top"><StatusBadge status={activeLead.status}/><span className="detail-date">{activeLead.uploadedAt ? "Uploaded" : "Added"} {displayDateTime(activeLead.uploadedAt || activeLead.createdAt)}</span><button className="button secondary small-button" onClick={() => openEdit(activeLead)}><Pencil size={14}/> Edit</button></div><div className="detail-grid"><DetailItem label="Email" value={activeLead.email} icon={<Mail size={15}/>}/><DetailItem label="Mobile" value={activeLead.phone} icon={<Phone size={15}/>}/><DetailItem label="Academic year" value={activeLead.academicYear} icon={<GraduationCap size={15}/>}/><DetailItem label="Interested course" value={activeLead.course} icon={<Sparkles size={15}/>}/><DetailItem label="Starting batch" value={activeLead.startingBatch} icon={<CalendarDays size={15}/>}/><DetailItem label="Next follow-up" value={shortDate(activeLead.nextFollowUp)} icon={<Clock3 size={15}/>}/></div><div className="detail-actions"><CommunicationActions lead={activeLead} announce={announce}/><button className="button secondary small-button" onClick={() => openNote(activeLead)}><NotebookPen size={14}/> Add note</button></div><div className="history-heading"><h3>Interaction history</h3><span>{activeLead.notes.length} activities</span></div><div className="history-list">{activeLead.notes.length ? activeLead.notes.map(note => <div className="history-entry" key={note.id}><div className={`history-icon ${note.kind}`}><Activity size={14}/></div><div className="history-copy"><p>{note.text}</p><time>{new Date(note.createdAt).toLocaleString()}</time></div>{note.kind === "note" && <button className="icon-btn history-edit" title="Edit note" onClick={() => openEditNote(activeLead,note)}><Pencil size={13}/></button>}</div>) : <div className="empty-history">No interactions yet. Add a note after your first conversation.</div>}</div>{Object.keys(activeLead.extra).length > 0 && <><div className="history-heading"><h3>Imported information</h3><span>Original spreadsheet fields</span></div><div className="extra-grid">{Object.entries(activeLead.extra).map(([k,v]) => <DetailItem key={k} label={k} value={String(v ?? "—")}/>)}</div></>}<div className="detail-footer"><button className="danger-text" onClick={() => void deleteLead(activeLead.id)}><Trash2 size={15}/> Delete lead</button><button className="button primary small-button" onClick={() => setModal(null)}>Done</button></div></Modal>}
 
       {modal === "import" && <Modal title="Import student leads" subtitle="Preview your spreadsheet before adding records." onClose={() => {if (!importProgress) {setModal(null);setImportStats(null);}}} wide>
+        <div className="import-footnote">Use the <button className="text-button" onClick={() => void downloadSampleSheet()}>sample sheet</button> as your template. Keep the header row, add one student per row, and fill in Name (required). Dates should use YYYY-MM-DD; blank fields are allowed.</div>
         <div className="import-summary"><div><FileSpreadsheet size={18}/><b>{importRows.length} rows detected</b><span>All rows from the first sheet will be imported · unmatched fields preserved</span></div>{importStats && <div className="import-results"><b>{importStats.imported} imported</b><span>{importStats.duplicates} duplicates</span><span>{importStats.skipped} skipped</span>{importStats.failed > 0 && <span>{importStats.failed} failed</span>}{importStats.notesFailed > 0 && <span>{importStats.notesFailed} notes not saved</span>}<small className="import-time">Imported {displayDateTime(lastImportAt)}</small></div>}</div>
         <details className="mapping-details"><summary>Adjust column mapping <ChevronDown size={14}/></summary><p>Choose spreadsheet headings if a field was not recognized correctly. Blank mappings keep automatic detection.</p><div className="mapping-grid">{[["name","Student name"],["email","Email"],["phone","Mobile number"],["college","College"],["academicYear","Academic year"],["degree","Degree / branch"],["course","Interested course"],["startingBatch","Starting batch"],["status","Lead status"],["lastFollowUp","Last follow-up"],["nextFollowUp","Next follow-up"],["notes","Follow-up notes"]].map(([field,label])=><label key={field}>{label}<select value={importMapping[field]||""} onChange={e=>applyImportMapping(field,e.target.value)}><option value="">Automatic</option>{importHeaders.map(header=><option key={header} value={header}>{header}</option>)}</select></label>)}</div></details>
         <div className="import-table-wrap"><table className="import-table"><thead><tr><th>Name</th><th>College</th><th>Course</th><th>Phone</th><th>Email</th><th>Status</th></tr></thead><tbody>{importRows.slice(0, 8).map((l,i) => <tr key={i}><td>{l.name || <span className="muted">Missing</span>}</td><td>{l.college || "—"}</td><td>{l.course || "—"}</td><td>{l.phone || "—"}</td><td>{l.email || "—"}</td><td>{l.status}</td></tr>)}</tbody></table>{importRows.length > 8 && <div className="table-more">and {importRows.length - 8} more rows</div>}</div>
@@ -418,7 +440,7 @@ export default function Home() {
 
       {modal === "settings" && <Modal title="Workspace settings" subtitle="Manage your YHills lead pipeline." onClose={() => setModal(null)}><form className="note-form" onSubmit={e=>{e.preventDefault();const status=customStatusInput.trim();if(!status)return;if(statusList.some(item=>item.toLowerCase()===status.toLowerCase())){announce("That status already exists");return;}const next=[...customStatuses,status];setCustomStatuses(next);localStorage.setItem("yhills-custom-statuses",JSON.stringify(next));setCustomStatusInput("");announce("Custom status added");}}><label>Custom lead statuses</label><div className="custom-status-list">{customStatuses.length?customStatuses.map(status=><span key={status}>{status}<button type="button" aria-label={`Remove ${status}`} onClick={()=>{const next=customStatuses.filter(item=>item!==status);setCustomStatuses(next);localStorage.setItem("yhills-custom-statuses",JSON.stringify(next));}}>×</button></span>):<small>No custom statuses yet.</small>}</div><input value={customStatusInput} onChange={e=>setCustomStatusInput(e.target.value)} placeholder="e.g. Scholarship Review"/><div className="form-actions"><button className="button primary"><Plus size={15}/> Add status</button></div><div className="auth-hint">Custom statuses are available in lead cards and bulk updates. Changes to leads continue to save to your selected workspace.</div></form></Modal>}
 
-      {modal === "auth" && <Modal title={authMode === "signin" ? "Sign in to YHills CRM" : "Create your YHills account"} subtitle="Connect your secure Supabase workspace to persist leads." onClose={() => setModal(null)}><form className="note-form" onSubmit={submitAuth}><label>Email address</label><input type="email" required value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="you@yhills.com"/><label>Password</label><input type="password" required minLength={8} value={authPassword} onChange={e => setAuthPassword(e.target.value)} placeholder="At least 8 characters"/><div className="auth-hint">Secure authentication is handled by Supabase.</div><div className="form-actions"><button type="button" className="text-button" onClick={() => setAuthMode(authMode === "signin" ? "signup" : "signin")}>{authMode === "signin" ? "Create account" : "Already registered? Sign in"}</button><button className="button primary">{authMode === "signin" ? "Sign in" : "Create account"}</button></div></form></Modal>}
+      {modal === "auth" && <Modal title="Sign in to YHills CRM" subtitle="Enter your username and password to open the workspace." onClose={() => setModal(null)}><form className="note-form" onSubmit={submitAuth}><label>Username</label><input required value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="Enter your username" autoComplete="username"/><label>Password</label><input type="password" required value={authPassword} onChange={e => setAuthPassword(e.target.value)} placeholder="Enter your password" autoComplete="current-password"/><div className="auth-hint">Use the login details provided by your YHills administrator.</div><div className="form-actions"><button className="button primary">Sign in</button></div></form></Modal>}
 
       {!isSupabaseConfigured && <div className="auth-gate"><div className="auth-gate-card"><div className="brand-mark"><span>Y</span></div><h2>Connect your real CRM data</h2><p>This site is not connected to Supabase yet, so student records from Google Sheets cannot load. Add the Supabase project URL and public anon key to the repository Actions variables, redeploy, then configure the Sheet sync.</p><a className="button primary" href="https://github.com/MradulRaghuwanshi/Yhills-sheet-manager/blob/main/GOOGLE_SHEETS_SYNC.md" target="_blank" rel="noreferrer">Open setup guide</a></div></div>}
       {isSupabaseConfigured && !user && !modal && <div className="auth-gate"><div className="auth-gate-card"><div className="brand-mark"><span>Y</span></div><h2>Your student pipeline, in one place.</h2><p>Sign in to view and manage your YHills leads.</p><button className="button primary" onClick={() => setModal("auth")}>Sign in to workspace</button></div></div>}
@@ -428,7 +450,7 @@ export default function Home() {
   function renderLeads(items: Lead[]) {
     if (loading) return <div className="empty-state"><div className="loading-spinner"/><p>Loading your leads...</p></div>;
     if (!items.length) return <div className="empty-state"><div className="empty-icon"><Users size={24}/></div><h3>No leads found</h3><p>Try adjusting your filters, or add a new student lead.</p><button className="button primary" onClick={openAdd}><Plus size={16}/> Add new lead</button></div>;
-    return <div className={view === "grid" ? "lead-grid" : "lead-list"}>{items.map(lead => <LeadCard key={lead.id} lead={lead} view={view} selected={selected.includes(lead.id)} onSelect={() => setSelected(prev => prev.includes(lead.id) ? prev.filter(id => id !== lead.id) : [...prev,lead.id])} statuses={statusList} onStatus={updateStatus} onDetail={() => openDetail(lead)} onEdit={() => openEdit(lead)} onNote={() => openNote(lead)} announce={announce}/>)}</div>;
+    return <div className={view === "grid" ? "lead-grid" : "lead-list"}>{items.map(lead => <LeadCard key={lead.id} lead={lead} view={view} selected={selected.includes(lead.id)} onSelect={() => setSelected(prev => prev.includes(lead.id) ? prev.filter(id => id !== lead.id) : [...prev,lead.id])} statuses={statusList} onStatus={updateStatus} onDetail={() => openDetail(lead)} onEdit={() => openEdit(lead)} onNote={() => openNote(lead)} onDelete={() => void deleteLead(lead.id)} announce={announce}/>)}</div>;
   }
 }
 
@@ -439,7 +461,7 @@ function toDbLead(lead: Lead, ownerId: string) {
   return { id: lead.id, owner_id: ownerId, name: lead.name, email: lead.email, phone: lead.phone, college: lead.college, academic_year: lead.academicYear, degree: lead.degree, course: lead.course, starting_batch: lead.startingBatch, company_collaboration: lead.companyCollaboration, status: lead.status, last_follow_up: lead.lastFollowUp || null, next_follow_up: lead.nextFollowUp || null, created_at: lead.createdAt, uploaded_at: lead.uploadedAt ?? null, updated_at: new Date().toISOString(), extra: lead.extra };
 }
 
-function LeadCard({ lead, view, selected, onSelect, statuses, onStatus, onDetail, onEdit, onNote, announce }: { lead: Lead; view: "grid"|"list"; selected: boolean; onSelect: () => void; statuses: string[]; onStatus: (id:string,status:string)=>void; onDetail:()=>void; onEdit:()=>void; onNote:()=>void; announce:(s:string)=>void }) {
+function LeadCard({ lead, view, selected, onSelect, statuses, onStatus, onDetail, onEdit, onNote, onDelete, announce }: { lead: Lead; view: "grid"|"list"; selected: boolean; onSelect: () => void; statuses: string[]; onStatus: (id:string,status:string)=>void; onDetail:()=>void; onEdit:()=>void; onNote:()=>void; onDelete:()=>void; announce:(s:string)=>void }) {
   const initials = lead.name.split(/\s+/).slice(0,2).map(s=>s[0]).join("").toUpperCase();
   const overdue = Boolean(lead.nextFollowUp && lead.nextFollowUp < today());
   return <article className={`lead-card ${view === "list" ? "list-card" : ""} ${selected ? "card-selected" : ""}`}>
@@ -449,13 +471,19 @@ function LeadCard({ lead, view, selected, onSelect, statuses, onStatus, onDetail
     <div className="uploaded-time"><CalendarDays size={12}/><span>{lead.uploadedAt ? "Uploaded" : "Added"} {displayDateTime(lead.uploadedAt || lead.createdAt)}</span></div>
     <div className="contact-lines"><a href={lead.phone ? `tel:${lead.phone}` : undefined} onClick={() => {if(!lead.phone) announce("No mobile number added");}}><Phone size={14}/><span>{lead.phone || "No phone number"}</span></a><a href={lead.email ? `mailto:${lead.email}` : undefined} onClick={() => {if(!lead.email) announce("No email address added");}}><Mail size={14}/><span>{lead.email || "No email address"}</span></a></div>
     <div className="card-footer"><div className="status-select-wrap"><span className={`status-dot ${statusTone[lead.status] || "new"}`}/><select value={lead.status} onChange={e=>onStatus(lead.id,e.target.value)} aria-label="Update lead status">{statuses.map(s=><option key={s}>{s}</option>)}</select><ChevronDown size={12}/></div><div className={`follow-date ${overdue?"overdue-text":""}`}><Clock3 size={13}/>{lead.nextFollowUp ? shortDate(lead.nextFollowUp) : "No follow-up"}</div></div>
-    <div className="card-actions"><CommunicationActions lead={lead} announce={announce}/><span className="action-divider"/><button title="Add note" onClick={onNote}><NotebookPen size={15}/></button><button title="View details" onClick={onDetail}><Eye size={15}/></button><button title="Edit lead" onClick={onEdit}><Pencil size={15}/></button></div>
+    <div className="card-actions"><CommunicationActions lead={lead} announce={announce}/><span className="action-divider"/><button title="Add note" onClick={onNote}><NotebookPen size={15}/></button><button title="View details" onClick={onDetail}><Eye size={15}/></button><button title="Edit lead" onClick={onEdit}><Pencil size={15}/></button><button title={`Delete ${lead.name || "lead"}`} aria-label={`Delete ${lead.name || "lead"}`} onClick={onDelete}><Trash2 size={15}/></button></div>
   </article>;
 }
 function CommunicationActions({lead,announce}:{lead:Lead;announce:(s:string)=>void}) {
-  const phone=onlyDigits(lead.phone);
+  const phone = onlyDigits(lead.phone);
   const waPhone = phone.length === 10 ? `91${phone}` : phone;
-  return <div className="communication-actions"><a title="Call student" href={lead.phone?`tel:${lead.phone}`:undefined} onClick={e=>{if(!lead.phone){e.preventDefault();announce("No mobile number added");}}}><Phone size={15}/></a><a title="WhatsApp student" target="_blank" rel="noreferrer" href={phone?`https://wa.me/${waPhone}`:undefined} onClick={e=>{if(!phone){e.preventDefault();announce("No valid mobile number added");}}}><MessageCircle size={15}/></a><a title="Email student" href={lead.email?`mailto:${lead.email}`:undefined} onClick={e=>{if(!lead.email){e.preventDefault();announce("No email address added");}}}><Mail size={15}/></a></div>;
+  return (
+    <div className="communication-actions">
+      <a title="Call student" href={lead.phone ? `tel:${lead.phone}` : undefined} onClick={event => { if (!lead.phone) { event.preventDefault(); announce("No mobile number added"); } }}><Phone size={15}/></a>
+      <a title="WhatsApp student" target="_blank" rel="noreferrer" href={phone ? `https://wa.me/${waPhone}` : undefined} onClick={event => { if (!phone) { event.preventDefault(); announce("No valid mobile number added"); } }}><MessageCircle size={15}/></a>
+      <a title="Email student" href={lead.email ? `mailto:${lead.email}` : undefined} onClick={event => { if (!lead.email) { event.preventDefault(); announce("No email address added"); } }}><Mail size={15}/></a>
+    </div>
+  );
 }
 function StatusBadge({status}:{status:string}) { return <span className={`status-badge ${statusTone[status]||"new"}`}><i/>{status}</span>; }
 function StatCard({title,value,icon,tint,sub}:{title:string;value:number;icon:React.ReactNode;tint:string;sub:string}) { return <div className="stat-card"><div className={`stat-icon ${tint}`}>{icon}</div><div className="stat-meta"><span>{title}</span><strong>{value.toLocaleString()}</strong><small>{sub}</small></div><div className="stat-trend"><span>↗</span></div></div>; }
