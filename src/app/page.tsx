@@ -127,7 +127,7 @@ export default function Home() {
     if (filterFollowUp === "Not scheduled") result = result.filter(l => !l.nextFollowUp);
     if (search.trim()) {
       const q = search.toLowerCase();
-      result = result.filter(l => [l.name, l.phone, l.email, l.college].some(v => v.toLowerCase().includes(q)));
+      result = result.filter(l => [l.name, l.phone, l.email, l.college, l.course, l.degree, l.academicYear, l.status].some(v => v.toLowerCase().includes(q)));
     }
     result.sort((a, b) => {
       if (sort === "Oldest Leads") return a.createdAt.localeCompare(b.createdAt);
@@ -392,6 +392,7 @@ export default function Home() {
         <div className="page-content">
           {section === "Dashboard" && <>
             <div className="welcome-row"><div><div className="eyebrow"><span className="live-dot"/> MONDAY, DECEMBER 15, 2026</div><h1>Good morning, {user?.email?.split("@")[0] || "team"} <span>✦</span></h1><p>Here&apos;s what&apos;s happening with your student pipeline today.</p></div><div className="welcome-actions"><button className="button secondary" onClick={exportLeads}><Download size={16}/> Export</button><button className="button primary" onClick={openAdd}><Plus size={17}/> Add new lead</button></div></div>
+            <div className="dashboard-search"><Search size={18}/><input aria-label="Search leads" placeholder="Search students by name, phone, email, college, course or status..." value={search} onChange={e => setSearch(e.target.value)}/>{search && <button className="clear-filters" onClick={() => setSearch("")}>Clear</button>}</div>
             <section className="stats-grid">
               <StatCard title="Total leads" value={stats.total} icon={<Users size={17}/>} tint="blue" sub="Across your pipeline"/>
               <StatCard title="New leads" value={stats.fresh} icon={<Sparkles size={17}/>} tint="purple" sub="Ready to connect"/>
@@ -403,8 +404,8 @@ export default function Home() {
               <StatCard title="Today's follow-ups" value={stats.today} icon={<CalendarDays size={17}/>} tint="purple" sub="Scheduled for today"/>
             </section>
             <section className="dashboard-panels"><div className="panel chart-panel"><div className="panel-heading"><div><h2>Lead activity</h2><p>Your lead generation overview</p></div><button className="select-mini">This week <ChevronDown size={13}/></button></div><div className="chart-legend"><span><i/> New leads</span><strong>{stats.total}<small> total leads</small></strong></div><div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData} margin={{ top: 8, right: 3, left: -28, bottom: 0 }}><CartesianGrid vertical={false} stroke="#eef0f4" strokeDasharray="4 5"/><XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: "#9199a8", fontSize: 11 }}/><Tooltip cursor={{ fill: "#f5f6fb" }} contentStyle={{ border: "1px solid #e8ebf1", borderRadius: 10, fontSize: 12 }}/><Bar dataKey="leads" fill="#5b5ce2" radius={[5,5,0,0]} maxBarSize={27}/></BarChart></ResponsiveContainer></div></div><div className="panel pipeline-panel"><div className="panel-heading"><div><h2>Pipeline snapshot</h2><p>Student distribution by status</p></div><button className="icon-btn" onClick={() => setSection("All Leads")} aria-label="View all leads"><MoreHorizontal size={19}/></button></div><div className="pipeline-total"><strong>{stats.total}</strong><span>total students</span><div className="pipeline-bar"><i style={{width: `${stats.total ? stats.interested / stats.total * 100 : 0}%`}}/><i style={{width: `${stats.total ? stats.followups / stats.total * 100 : 0}%`}}/><i style={{width: `${stats.total ? stats.converted / stats.total * 100 : 0}%`}}/></div></div><div className="pipeline-legend"><PipelineRow color="purple" label="Interested" count={stats.interested} total={stats.total}/><PipelineRow color="orange" label="Follow-up required" count={stats.followups} total={stats.total}/><PipelineRow color="green" label="Converted" count={stats.converted} total={stats.total}/><PipelineRow color="gray" label="Other stages" count={Math.max(0, stats.total - stats.interested - stats.followups - stats.converted)} total={stats.total}/></div></div></section>
-            <div className="section-heading lead-section-heading"><div><div className="eyebrow">YOUR PIPELINE</div><h2>Recently added leads <span className="count-pill">{leads.length}</span></h2></div><button className="text-button" onClick={() => setSection("All Leads")}>View all leads <ChevronRight size={15}/></button></div>
-            {renderLeads(filtered.slice(0, 3))}
+            <div className="section-heading lead-section-heading"><div><div className="eyebrow">YOUR PIPELINE</div><h2>{search.trim() ? "Search results" : "Recently added leads"} <span className="count-pill">{search.trim() ? filtered.length : leads.length}</span></h2></div><button className="text-button" onClick={() => setSection("All Leads")}>View all leads <ChevronRight size={15}/></button></div>
+            {renderLeads(search.trim() ? filtered : filtered.slice(0, 3))}
           </>}
 
           {section !== "Dashboard" && <>

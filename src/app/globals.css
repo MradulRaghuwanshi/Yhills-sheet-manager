@@ -206,6 +206,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .toolbar { display: flex; align-items: center; gap: 10px; margin: 22px 0 14px; }
 .toolbar-search { flex: 1; max-width: 520px; background: #fff; }
 .toolbar-search input { width: 100%; }
+.dashboard-search { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 48px; margin: -8px 0 22px; padding: 0 14px; color: #777d8c; background: #fff; border: 1px solid #e7e9ef; border-radius: 10px; box-shadow: 0 2px 8px rgba(25, 31, 55, .035); }
+.dashboard-search:focus-within { border-color: #8c8df0; box-shadow: 0 0 0 3px rgba(91, 92, 226, .1); }
+.dashboard-search input { flex: 1; min-width: 0; color: var(--ink); background: transparent; border: 0; outline: 0; font-size: 13px; }
+.dashboard-search input::placeholder { color: #9da1af; }
+.dashboard-search .clear-filters { flex: 0 0 auto; }
 .filter-button { flex: none; }
 .filter-button.selected { color: #5658d1; background: #f8f8ff; border-color: #aaaaf0; }
 .filter-count { display: grid; place-items: center; width: 18px; height: 18px; color: #fff; background: #5c5ed8; border-radius: 50%; font-size: 10px; }
